@@ -1,5 +1,7 @@
 /*
-  Runs the whole pipeline: bronze -> silver -> gold -> quality checks.
+  Runs the whole pipeline: bronze -> silver -> silver checks -> gold -> gold checks.
+  A failed ERROR check stops the run. Bad silver data never reaches gold, but gold
+  has already committed when its own checks run.
 
   Run it:  EXEC etl.run_all @data_path = 'C:\olist-warehouse\data\';
 */
@@ -19,10 +21,15 @@ BEGIN
     SET @log_id = SCOPE_IDENTITY();
 
     BEGIN TRY
-        EXEC bronze.load_bronze     @data_path = @data_path, @run_id = @run_id;
-        EXEC silver.load_silver     @run_id = @run_id;
-        EXEC gold.load_gold         @run_id = @run_id;
-        EXEC etl.run_quality_checks @run_id = @run_id;
+        EXEC bronze.load_bronze @data_path = @data_path, @run_id = @run_id;
+
+        EXEC silver.load_silver         @run_id = @run_id;
+        EXEC etl.run_quality_checks     @run_id = @run_id, @layer = 'silver';
+        EXEC etl.stop_on_failed_checks  @run_id = @run_id, @layer = 'silver';
+
+        EXEC gold.load_gold             @run_id = @run_id;
+        EXEC etl.run_quality_checks     @run_id = @run_id, @layer = 'gold';
+        EXEC etl.stop_on_failed_checks  @run_id = @run_id, @layer = 'gold';
 
         UPDATE etl.load_log SET status = 'Success', end_time = SYSDATETIME() WHERE log_id = @log_id;
     END TRY

@@ -1,13 +1,15 @@
 /*
   Writes one row per check into etl.dq_results.
   ERROR = problem in the warehouse, WARN = issue in the source data.
-  Failed checks don't stop the run.
+  @layer = 'silver' or 'gold' records one layer only; NULL records all checks.
+  etl.stop_on_failed_checks decides if a failed check stops the run.
 */
 USE OlistDW;
 GO
 
 CREATE OR ALTER PROCEDURE etl.run_quality_checks
-    @run_id UNIQUEIDENTIFIER = NULL
+    @run_id UNIQUEIDENTIFIER = NULL,
+    @layer  VARCHAR(10)      = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -76,6 +78,7 @@ BEGIN
     INSERT INTO etl.dq_results (run_id, check_name, layer, severity, failed_rows, status, checked_at)
     SELECT @run_id, check_name, layer, severity, failed_rows,
            CASE WHEN failed_rows = 0 THEN 'PASS' ELSE 'FAIL' END, SYSDATETIME()
-    FROM @checks;
+    FROM @checks
+    WHERE @layer IS NULL OR layer = @layer;
 END;
 GO
