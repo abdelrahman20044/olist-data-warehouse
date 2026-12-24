@@ -1,12 +1,10 @@
 /*
-  proc_load_gold.sql
   Rebuilds the star schema from silver (full refresh).
 
   Run it:  EXEC gold.load_gold;
 
-  Everything is ONE transaction, so facts and dimensions never get out of step.
-  Log details are collected in a table variable, because table variables are
-  not undone by ROLLBACK. They go into etl.load_log after the transaction ends.
+  One transaction for all tables. Log rows are kept in a table variable
+  because it survives a ROLLBACK.
 */
 USE OlistDW;
 GO
@@ -26,7 +24,7 @@ BEGIN
         end_time    DATETIME2(0),
         rows_loaded INT
     );
-    DECLARE @table_name VARCHAR(100) = 'gold.load_gold',   -- the table being loaded right now
+    DECLARE @table_name VARCHAR(100) = 'gold.load_gold',
             @start      DATETIME2(0) = SYSDATETIME(),
             @rows       INT,
             @error      NVARCHAR(4000);
@@ -34,18 +32,17 @@ BEGIN
     BEGIN TRY
         BEGIN TRAN;
 
-        -- 1. Empty the facts, then the dimensions they point to.
+        -- 1. Empty facts, then dimensions
         TRUNCATE TABLE gold.fact_sales;
         TRUNCATE TABLE gold.fact_orders;
 
-        -- A table referenced by a foreign key cannot be truncated, so DELETE.
+        -- can't TRUNCATE a table referenced by a foreign key
         DELETE FROM gold.dim_customer;
         DELETE FROM gold.dim_seller;
         DELETE FROM gold.dim_product;
         DELETE FROM gold.dim_date;
 
-        -- Restart the keys at 1. Only for tables that have held rows before:
-        -- on a never-used table, RESEED 0 would make the first key 0.
+        -- restart keys at 1 (RESEED 0 on a never-used table would start at 0)
         IF (SELECT last_value FROM sys.identity_columns WHERE object_id = OBJECT_ID('gold.dim_customer')) IS NOT NULL
             DBCC CHECKIDENT ('gold.dim_customer', RESEED, 0) WITH NO_INFOMSGS;
         IF (SELECT last_value FROM sys.identity_columns WHERE object_id = OBJECT_ID('gold.dim_seller')) IS NOT NULL
@@ -53,7 +50,7 @@ BEGIN
         IF (SELECT last_value FROM sys.identity_columns WHERE object_id = OBJECT_ID('gold.dim_product')) IS NOT NULL
             DBCC CHECKIDENT ('gold.dim_product', RESEED, 0) WITH NO_INFOMSGS;
 
-        -- 2. dim_date: every day between the first and last date in silver.orders
+        -- 2. dim_date
         SELECT @table_name = 'gold.dim_date', @start = SYSDATETIME();
 
         DECLARE @first DATE, @last DATE;
@@ -66,7 +63,7 @@ BEGIN
         WITH digits AS (
             SELECT n FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) x (n)
         ),
-        numbers AS (   -- 0 to 9999: enough for 27 years of days
+        numbers AS (
             SELECT a.n + 10 * b.n + 100 * c.n + 1000 * d.n AS n
             FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d
         ),
@@ -80,7 +77,7 @@ BEGIN
         SELECT YEAR(d) * 10000 + MONTH(d) * 100 + DAY(d),
                d, YEAR(d), DATEPART(QUARTER, d), MONTH(d), DATENAME(MONTH, d),
                CONVERT(CHAR(7), d, 120), DAY(d),
-               -- 1 = Monday, whatever the server's DATEFIRST setting is
+               -- 1 = Monday for any DATEFIRST
                (DATEPART(WEEKDAY, d) + @@DATEFIRST - 2) % 7 + 1,
                DATENAME(WEEKDAY, d),
                CASE WHEN (DATEPART(WEEKDAY, d) + @@DATEFIRST - 2) % 7 + 1 >= 6 THEN 1 ELSE 0 END
@@ -88,8 +85,7 @@ BEGIN
         SET @rows = @@ROWCOUNT;
         INSERT INTO @log VALUES (@table_name, @start, SYSDATETIME(), @rows);
 
-        -- 3. dim_customer: the address on each person's most recent order.
-        --    ORDER BY the business key, so the same data gives the same keys.
+        -- 3. dim_customer: address from the latest order
         SELECT @table_name = 'gold.dim_customer', @start = SYSDATETIME();
 
         INSERT INTO gold.dim_customer (customer_unique_id, zip_code_prefix, city, state)
@@ -98,7 +94,7 @@ BEGIN
             SELECT c.customer_unique_id, c.customer_zip_code_prefix, c.customer_city, c.customer_state,
                    ROW_NUMBER() OVER (PARTITION BY c.customer_unique_id
                                       ORDER BY o.order_purchase_timestamp DESC,
-                                               c.customer_id) AS rn   -- fixed choice if two orders tie
+                                               c.customer_id) AS rn   -- tie-break
             FROM silver.customers c
             LEFT JOIN silver.orders o ON o.customer_id = c.customer_id
         ) latest
@@ -129,8 +125,7 @@ BEGIN
         SET @rows = @@ROWCOUNT;
         INSERT INTO @log VALUES (@table_name, @start, SYSDATETIME(), @rows);
 
-        -- 6. fact_orders: items are added up per order first, so the join
-        --    cannot multiply rows. LEFT JOIN keeps orders with no items.
+        -- 6. fact_orders: LEFT JOIN keeps orders with no items
         SELECT @table_name = 'gold.fact_orders', @start = SYSDATETIME();
 
         INSERT INTO gold.fact_orders (
@@ -194,9 +189,9 @@ BEGIN
     END TRY
     BEGIN CATCH
         SET @error = ERROR_MESSAGE();
-        IF @@TRANCOUNT > 0 ROLLBACK;   -- gold goes back to its previous state; @log survives
+        IF @@TRANCOUNT > 0 ROLLBACK;
 
-        -- Tables finished before the error were rolled back too, so nothing is "Success".
+        -- the whole transaction was rolled back, so every table is Failed
         INSERT INTO etl.load_log (run_id, layer, table_name, start_time, end_time, rows_loaded, status, error_message)
         SELECT @run_id, 'gold', table_name, start_time, end_time, 0, 'Failed',
                'Rolled back because ' + @table_name + ' failed'

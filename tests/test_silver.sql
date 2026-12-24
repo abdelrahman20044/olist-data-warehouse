@@ -1,7 +1,6 @@
 /*
-  test_phase2_silver.sql
-  Loads silver twice, then prints one PASS / FAIL row per test.
-  Bronze must be loaded first (phase 1).
+  Loads silver twice and prints PASS / FAIL per test.
+  Load bronze first.
 */
 USE OlistDW;
 GO
@@ -10,7 +9,7 @@ SET NOCOUNT ON;
 DECLARE @run_1 UNIQUEIDENTIFIER = NEWID(),
         @run_2 UNIQUEIDENTIFIER = NEWID();
 
--- The primary keys prove uniqueness: a duplicate would make these loads fail.
+-- load twice; a duplicate key would fail on the primary key
 EXEC silver.load_silver @run_id = @run_1;
 EXEC silver.load_silver @run_id = @run_2;
 
@@ -31,19 +30,17 @@ SELECT 'products',             (SELECT COUNT(*) FROM bronze.products),          
 SELECT 'sellers',              (SELECT COUNT(*) FROM bronze.sellers),              (SELECT COUNT(*) FROM silver.sellers)     UNION ALL
 SELECT 'category_translation', (SELECT COUNT(*) FROM bronze.category_translation), (SELECT COUNT(*) FROM silver.category_translation);
 
--- 1. Silver never has more rows than bronze, and is never empty
+-- 1. Row counts
 INSERT INTO @results (test, expected, actual)
 SELECT 'tables with more rows in silver than bronze', 0, COUNT(*) FROM @counts WHERE silver_rows > bronze_rows UNION ALL
 SELECT 'empty silver tables',                         0, COUNT(*) FROM @counts WHERE silver_rows = 0;
 
--- 2. Required values are present
+-- 2. Required values
 INSERT INTO @results (test, expected, actual)
 SELECT 'orders without purchase timestamp', 0, COUNT(*) FROM silver.orders   WHERE order_purchase_timestamp IS NULL UNION ALL
 SELECT 'products without English category', 0, COUNT(*) FROM silver.products WHERE product_category_name_en IS NULL;
 
--- 3. Raw values that had text but became NULL (a failed conversion).
---    Each bronze row is matched to its silver row, then column by column:
---    raw value not empty + silver value NULL = lost value.
+-- 3. Values lost in conversion: raw text not empty but silver is NULL
 INSERT INTO @results (test, expected, actual)
 SELECT 'orders: dates lost in conversion', 0, COUNT(*)
 FROM bronze.orders b
@@ -75,7 +72,7 @@ CROSS APPLY (VALUES (b.product_name_lenght,        s.product_name_length),
                     (b.product_width_cm,           s.product_width_cm)) v (raw_value, silver_value)
 WHERE etl.clean_text(v.raw_value) <> '' AND v.silver_value IS NULL;
 
--- 4. Category names: translation was used wherever one exists, and no hidden CHAR(13)
+-- 4. Category names
 INSERT INTO @results (test, expected, actual)
 SELECT 'products that ignored an existing translation', 0, COUNT(*)
 FROM silver.products p
@@ -86,14 +83,14 @@ SELECT 'English names with CHAR(13)', 0, COUNT(*)
 FROM silver.category_translation
 WHERE product_category_name_english LIKE '%' + CHAR(13) + '%';
 
--- 5. Zip prefixes are 5 characters, states are 27 two-letter codes
+-- 5. Zip prefixes and states
 INSERT INTO @results (test, expected, actual)
 SELECT 'shortest customer zip prefix', 5, MIN(LEN(customer_zip_code_prefix)) FROM silver.customers UNION ALL
 SELECT 'longest customer zip prefix',  5, MAX(LEN(customer_zip_code_prefix)) FROM silver.customers UNION ALL
 SELECT 'distinct customer states',    27, COUNT(DISTINCT customer_state)     FROM silver.customers UNION ALL
 SELECT 'states that are not two letters', 0, COUNT(*) FROM silver.customers WHERE customer_state NOT LIKE '[A-Z][A-Z]';
 
--- 6. Both runs logged 6 Success rows with the same counts
+-- 6. Log rows and same counts in both runs
 INSERT INTO @results (test, expected, actual)
 SELECT 'Success log rows, run 1', 6, COUNT(*) FROM etl.load_log WHERE run_id = @run_1 AND status = 'Success' UNION ALL
 SELECT 'Success log rows, run 2', 6, COUNT(*) FROM etl.load_log WHERE run_id = @run_2 AND status = 'Success' UNION ALL
@@ -107,11 +104,11 @@ SELECT test_no, test, expected, actual,
 FROM @results
 ORDER BY test_no;
 
--- For information: rows removed per table (duplicates or missing keys)
+-- Info: rows removed per table (duplicates or missing keys)
 SELECT table_name, bronze_rows, silver_rows, bronze_rows - silver_rows AS removed
 FROM @counts;
 
--- For information: categories with no English translation (they keep the Portuguese name)
+-- Info: categories with no English translation (they keep the Portuguese name)
 SELECT p.product_category_name, COUNT(*) AS products
 FROM silver.products p
 WHERE p.product_category_name IS NOT NULL
@@ -119,7 +116,7 @@ WHERE p.product_category_name IS NOT NULL
                   WHERE t.product_category_name = p.product_category_name)
 GROUP BY p.product_category_name;
 
--- For information: products with no category at all (shown as 'unknown')
+-- Info: products with no category at all (shown as 'unknown')
 SELECT COUNT(*) AS products_unknown
 FROM silver.products
 WHERE product_category_name_en = 'unknown';

@@ -1,6 +1,5 @@
 /*
-  test_phase1_bronze.sql
-  Loads bronze twice, then prints one PASS / FAIL row per test.
+  Loads bronze twice and prints PASS / FAIL per test.
   Change @data_path if the CSVs are not in the default folder.
 */
 USE OlistDW;
@@ -11,7 +10,7 @@ DECLARE @data_path NVARCHAR(260) = 'C:\olist-warehouse\data\';
 DECLARE @run_1 UNIQUEIDENTIFIER = NEWID(),
         @run_2 UNIQUEIDENTIFIER = NEWID();
 
--- Two loads in a row: the second must give the same counts as the first.
+-- load twice to check it is re-runnable
 EXEC bronze.load_bronze @data_path = @data_path, @run_id = @run_1;
 EXEC bronze.load_bronze @data_path = @data_path, @run_id = @run_2;
 
@@ -31,7 +30,7 @@ SELECT 'row count bronze.products',             32951,  COUNT(*) FROM bronze.pro
 SELECT 'row count bronze.sellers',              3095,   COUNT(*) FROM bronze.sellers     UNION ALL
 SELECT 'row count bronze.category_translation', 71,     COUNT(*) FROM bronze.category_translation;
 
--- 2. The header line was not loaded as data
+-- 2. Header not loaded as data
 INSERT INTO @results (test, expected, actual)
 SELECT 'header rows in bronze.orders',               0, COUNT(*) FROM bronze.orders      WHERE order_id    = 'order_id'    UNION ALL
 SELECT 'header rows in bronze.order_items',          0, COUNT(*) FROM bronze.order_items WHERE order_id    = 'order_id'    UNION ALL
@@ -41,22 +40,20 @@ SELECT 'header rows in bronze.sellers',              0, COUNT(*) FROM bronze.sel
 SELECT 'header rows in bronze.category_translation', 0, COUNT(*) FROM bronze.category_translation
                                                         WHERE product_category_name_english = 'product_category_name_english';
 
--- 3. No carriage return left at the end of the last column of orders
+-- 3. No trailing CR
 INSERT INTO @results (test, expected, actual)
 SELECT 'trailing CHAR(13) in bronze.orders', 0, COUNT(*)
 FROM bronze.orders
 WHERE order_estimated_delivery_date LIKE '%' + CHAR(13);
 
--- 4. No broken UTF-8 in city names. NCHAR(195) is the capital A with tilde that
---    appears when UTF-8 is read with the wrong code page; NCHAR(65533) is the
---    "unknown character" sign. The binary collation makes the match exact.
+-- 4. Broken UTF-8: NCHAR(195) = A with tilde, NCHAR(65533) = unknown character
 INSERT INTO @results (test, expected, actual)
 SELECT 'broken characters in customer_city', 0, COUNT(*)
 FROM bronze.customers
 WHERE customer_city COLLATE Latin1_General_BIN2 LIKE N'%' + NCHAR(195) + N'%'
    OR customer_city COLLATE Latin1_General_BIN2 LIKE N'%' + NCHAR(65533) + N'%';
 
--- 5. Each run logged 6 Success rows, and both runs loaded the same counts
+-- 5. Log rows and same counts in both runs
 INSERT INTO @results (test, expected, actual)
 SELECT 'Success log rows, run 1', 6, COUNT(*) FROM etl.load_log WHERE run_id = @run_1 AND status = 'Success' UNION ALL
 SELECT 'Success log rows, run 2', 6, COUNT(*) FROM etl.load_log WHERE run_id = @run_2 AND status = 'Success' UNION ALL
@@ -70,15 +67,14 @@ SELECT test_no, test, expected, actual,
 FROM @results
 ORDER BY test_no;
 
--- For information: files with Windows line endings keep a CHAR(13) in their last
--- column. Bronze stores it as it is; etl.clean_text removes it in silver.
+-- Info: rows ending in CR (cleaned in silver)
 SELECT 'order_items' AS table_name, COUNT(*) AS rows_ending_in_cr FROM bronze.order_items WHERE freight_value LIKE '%' + CHAR(13) UNION ALL
 SELECT 'customers',            COUNT(*) FROM bronze.customers            WHERE customer_state   LIKE '%' + CHAR(13) UNION ALL
 SELECT 'products',             COUNT(*) FROM bronze.products             WHERE product_width_cm LIKE '%' + CHAR(13) UNION ALL
 SELECT 'sellers',              COUNT(*) FROM bronze.sellers              WHERE seller_state     LIKE '%' + CHAR(13) UNION ALL
 SELECT 'category_translation', COUNT(*) FROM bronze.category_translation WHERE product_category_name_english LIKE '%' + CHAR(13);
 
--- For information: look at the accented names by eye. NCHAR(227) is a with tilde.
+-- Info: accented names, NCHAR(227) = a with tilde
 SELECT TOP 20 customer_city
 FROM bronze.customers
 WHERE customer_city LIKE N'%' + NCHAR(227) + N'%';

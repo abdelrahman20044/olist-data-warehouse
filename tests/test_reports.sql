@@ -1,5 +1,4 @@
 /*
-  test_phase4_reports.sql
   Checks the last etl.run_all and the views.
   Run etl.run_all first:  EXEC etl.run_all @data_path = '...';
 */

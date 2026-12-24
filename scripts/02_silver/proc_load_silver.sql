@@ -1,23 +1,13 @@
 /*
-  proc_load_silver.sql
   Loads the 6 silver tables from bronze (full refresh).
 
   Run it:  EXEC silver.load_silver;
 
-  Every table follows the same three steps. Read each INSERT from the inside out:
-    cleaned : (inner query) remove line endings and spaces, turn '' into NULL, convert types
-    ranked  : (middle query) number the rows that share a business key (ROW_NUMBER)
-    outer   : keep row 1 of each key; rows without a key were skipped in "ranked"
+  cleaned: trim, convert types
+  ranked : remove duplicates by business key (keep rn = 1)
 
-  Why subqueries and not WITH (CTEs)? SQL Server cannot inline a scalar function
-  such as etl.clean_text in a query that has a CTE. It would call the function
-  once per value, which made this load several times slower.
-
-  The number of rows skipped or removed = bronze rows - silver rows.
-
-  TRY_CAST / TRY_CONVERT give NULL for a bad value instead of an error.
-  If a bad value lands in a NOT NULL column (e.g. price), the INSERT fails:
-  the table keeps its old rows and the log shows Failed with the column name.
+  Subqueries instead of CTEs: SQL Server can't inline clean_text in a query
+  with a CTE, and the load was about 3x slower.
 */
 USE OlistDW;
 GO
@@ -31,15 +21,12 @@ BEGIN
 
     IF @run_id IS NULL SET @run_id = NEWID();
 
-    DECLARE @log_id INT,   -- log row of the table being loaded right now
+    DECLARE @log_id INT,
             @rows   INT;
 
     BEGIN TRY
 
-        ------------------------------------------------------------------
-        -- 1. category_translation (first: products needs it)
-        ------------------------------------------------------------------
-        -- The log row goes in BEFORE the transaction, so a rollback cannot remove it.
+        -- 1. category_translation (products needs it)
         INSERT INTO etl.load_log (run_id, layer, table_name, start_time, status)
         VALUES (@run_id, 'silver', 'silver.category_translation', SYSDATETIME(), 'Running');
         SET @log_id = SCOPE_IDENTITY();
@@ -60,15 +47,13 @@ BEGIN
             WHERE product_category_name IS NOT NULL
         ) AS ranked
         WHERE rn = 1;
-        SET @rows = @@ROWCOUNT;   -- read it at once: the next statement resets it
+        SET @rows = @@ROWCOUNT;
         COMMIT;
 
         UPDATE etl.load_log SET status = 'Success', end_time = SYSDATETIME(), rows_loaded = @rows
         WHERE log_id = @log_id;
 
-        ------------------------------------------------------------------
         -- 2. products
-        ------------------------------------------------------------------
         INSERT INTO etl.load_log (run_id, layer, table_name, start_time, status)
         VALUES (@run_id, 'silver', 'silver.products', SYSDATETIME(), 'Running');
         SET @log_id = SCOPE_IDENTITY();
@@ -76,14 +61,14 @@ BEGIN
         BEGIN TRAN;
         TRUNCATE TABLE silver.products;
 
-        -- Numbers go text -> DECIMAL -> INT, because '40.0' cannot be cast straight to INT.
+        -- cast through DECIMAL because '40.0' can't go straight to INT
         INSERT INTO silver.products (
             product_id, product_category_name, product_category_name_en,
             product_name_length, product_description_length, product_photos_qty,
             product_weight_g, product_length_cm, product_height_cm, product_width_cm)
         SELECT r.product_id,
                r.product_category_name,
-               -- English name; else the Portuguese name; else 'unknown'
+               -- fall back to the Portuguese name, then 'unknown'
                COALESCE(t.product_category_name_english, r.product_category_name, 'unknown'),
                r.product_name_length, r.product_description_length, r.product_photos_qty,
                r.product_weight_g, r.product_length_cm, r.product_height_cm, r.product_width_cm
@@ -104,7 +89,7 @@ BEGIN
             ) AS cleaned
             WHERE product_id IS NOT NULL
         ) AS r
-        LEFT JOIN silver.category_translation t   -- LEFT: keep products with no translation
+        LEFT JOIN silver.category_translation t
                ON t.product_category_name = r.product_category_name
         WHERE r.rn = 1;
         SET @rows = @@ROWCOUNT;
@@ -113,9 +98,7 @@ BEGIN
         UPDATE etl.load_log SET status = 'Success', end_time = SYSDATETIME(), rows_loaded = @rows
         WHERE log_id = @log_id;
 
-        ------------------------------------------------------------------
         -- 3. customers
-        ------------------------------------------------------------------
         INSERT INTO etl.load_log (run_id, layer, table_name, start_time, status)
         VALUES (@run_id, 'silver', 'silver.customers', SYSDATETIME(), 'Running');
         SET @log_id = SCOPE_IDENTITY();
@@ -132,7 +115,7 @@ BEGIN
             FROM (
                 SELECT NULLIF(etl.clean_text(customer_id), '')        AS customer_id,
                        NULLIF(etl.clean_text(customer_unique_id), '') AS customer_unique_id,
-                       -- pad with zeros: '1409' -> '01409'; an empty zip stays NULL
+                       -- '1409' -> '01409'
                        RIGHT('00000' + NULLIF(etl.clean_text(customer_zip_code_prefix), ''), 5) AS customer_zip_code_prefix,
                        NULLIF(etl.clean_text(customer_city), '')         AS customer_city,
                        UPPER(NULLIF(etl.clean_text(customer_state), '')) AS customer_state
@@ -147,9 +130,7 @@ BEGIN
         UPDATE etl.load_log SET status = 'Success', end_time = SYSDATETIME(), rows_loaded = @rows
         WHERE log_id = @log_id;
 
-        ------------------------------------------------------------------
         -- 4. sellers (same rules as customers)
-        ------------------------------------------------------------------
         INSERT INTO etl.load_log (run_id, layer, table_name, start_time, status)
         VALUES (@run_id, 'silver', 'silver.sellers', SYSDATETIME(), 'Running');
         SET @log_id = SCOPE_IDENTITY();
@@ -178,9 +159,7 @@ BEGIN
         UPDATE etl.load_log SET status = 'Success', end_time = SYSDATETIME(), rows_loaded = @rows
         WHERE log_id = @log_id;
 
-        ------------------------------------------------------------------
         -- 5. orders
-        ------------------------------------------------------------------
         INSERT INTO etl.load_log (run_id, layer, table_name, start_time, status)
         VALUES (@run_id, 'silver', 'silver.orders', SYSDATETIME(), 'Running');
         SET @log_id = SCOPE_IDENTITY();
@@ -188,7 +167,7 @@ BEGIN
         BEGIN TRAN;
         TRUNCATE TABLE silver.orders;
 
-        -- Style 120 = yyyy-mm-dd hh:mi:ss, so the server language cannot swap day and month.
+        -- style 120 = yyyy-mm-dd hh:mi:ss
         INSERT INTO silver.orders (
             order_id, customer_id, order_status, order_purchase_timestamp, order_approved_at,
             order_delivered_carrier_date, order_delivered_customer_date, order_estimated_delivery_date)
@@ -218,9 +197,7 @@ BEGIN
         UPDATE etl.load_log SET status = 'Success', end_time = SYSDATETIME(), rows_loaded = @rows
         WHERE log_id = @log_id;
 
-        ------------------------------------------------------------------
         -- 6. order_items
-        ------------------------------------------------------------------
         INSERT INTO etl.load_log (run_id, layer, table_name, start_time, status)
         VALUES (@run_id, 'silver', 'silver.order_items', SYSDATETIME(), 'Running');
         SET @log_id = SCOPE_IDENTITY();
@@ -256,8 +233,6 @@ BEGIN
 
     END TRY
     BEGIN CATCH
-        -- Undo the current table first, then log outside any transaction.
-        -- Tables that already committed stay loaded.
         IF @@TRANCOUNT > 0 ROLLBACK;
 
         UPDATE etl.load_log

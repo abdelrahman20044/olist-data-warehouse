@@ -1,8 +1,7 @@
 /*
-  proc_run_quality_checks.sql
   Writes one row per check into etl.dq_results.
-  ERROR = the warehouse is wrong. WARN = worth knowing about the source data.
-  Checks report; they do not stop the run (a planned improvement).
+  ERROR = problem in the warehouse, WARN = issue in the source data.
+  Failed checks don't stop the run.
 */
 USE OlistDW;
 GO
@@ -34,7 +33,7 @@ BEGIN
     SELECT 'silver.sellers NULL key',              'silver', 'ERROR', COUNT(*) FROM silver.sellers     WHERE NULLIF(seller_id, '') IS NULL   UNION ALL
     SELECT 'silver.category_translation NULL key', 'silver', 'ERROR', COUNT(*) FROM silver.category_translation WHERE NULLIF(product_category_name, '') IS NULL;
 
-    -- Values that make no sense, and missing translations
+    -- Bad values and missing translations
     INSERT INTO @checks
     SELECT 'silver.orders delivered before purchase', 'silver', 'WARN', COUNT(*)
     FROM silver.orders WHERE order_delivered_customer_date < order_purchase_timestamp UNION ALL
@@ -52,14 +51,14 @@ BEGIN
     SELECT 'gold.dim_product duplicate key',  'gold', 'ERROR', COUNT(*) - COUNT(DISTINCT product_id)         FROM gold.dim_product  UNION ALL
     SELECT 'gold.dim_date duplicate key',     'gold', 'ERROR', COUNT(*) - COUNT(DISTINCT full_date)          FROM gold.dim_date;
 
-    -- Gold agrees with silver. CEILING: a difference of a few cents still counts as 1, not 0.
+    -- Gold vs silver (CEILING so a few cents still count as a difference)
     INSERT INTO @checks
     SELECT 'gold.fact_sales rows vs silver',  'gold', 'ERROR', ABS((SELECT COUNT(*) FROM gold.fact_sales)  - (SELECT COUNT(*) FROM silver.order_items)) UNION ALL
     SELECT 'gold.fact_orders rows vs silver', 'gold', 'ERROR', ABS((SELECT COUNT(*) FROM gold.fact_orders) - (SELECT COUNT(*) FROM silver.orders))      UNION ALL
     SELECT 'gold.fact_sales SUM(price) vs silver', 'gold', 'ERROR',
            CAST(CEILING(ABS(ISNULL((SELECT SUM(price) FROM gold.fact_sales), 0) - ISNULL((SELECT SUM(price) FROM silver.order_items), 0))) AS INT);
 
-    -- Orphan keys (the foreign keys should make these impossible)
+    -- Orphan keys
     INSERT INTO @checks
     SELECT 'gold.fact_sales orphan customer_key', 'gold', 'ERROR', COUNT(*) FROM gold.fact_sales f WHERE NOT EXISTS (SELECT 1 FROM gold.dim_customer d WHERE d.customer_key = f.customer_key) UNION ALL
     SELECT 'gold.fact_sales orphan product_key',  'gold', 'ERROR', COUNT(*) FROM gold.fact_sales f WHERE NOT EXISTS (SELECT 1 FROM gold.dim_product d WHERE d.product_key = f.product_key)    UNION ALL

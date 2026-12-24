@@ -1,8 +1,5 @@
 /*
-  ddl_silver.sql
-  Six typed tables. The primary key of each one is the business key, so a
-  duplicate can never get into silver.
-  dwh_load_ts is filled by its default when a row is inserted.
+  Typed tables, primary key = business key.
 */
 USE OlistDW;
 GO
@@ -20,7 +17,7 @@ DROP TABLE IF EXISTS silver.products;
 CREATE TABLE silver.products (
     product_id                 VARCHAR(32)   NOT NULL,
     product_category_name      NVARCHAR(100) NULL,
-    product_category_name_en   NVARCHAR(100) NOT NULL,  -- never NULL: see the load procedure
+    product_category_name_en   NVARCHAR(100) NOT NULL,
     product_name_length        INT           NULL,      -- "lenght" in the source
     product_description_length INT           NULL,      -- "lenght" in the source
     product_photos_qty         INT           NULL,
@@ -37,7 +34,7 @@ DROP TABLE IF EXISTS silver.customers;
 CREATE TABLE silver.customers (
     customer_id              VARCHAR(32)   NOT NULL,  -- one id per order
     customer_unique_id       VARCHAR(32)   NOT NULL,  -- the real person
-    customer_zip_code_prefix CHAR(5)       NULL,      -- a code, not a number
+    customer_zip_code_prefix CHAR(5)       NULL,
     customer_city            NVARCHAR(100) NULL,
     customer_state           CHAR(2)       NULL,
     dwh_load_ts              DATETIME2(0)  NOT NULL DEFAULT SYSDATETIME(),

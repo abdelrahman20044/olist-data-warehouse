@@ -1,12 +1,11 @@
 /*
-  views_reports.sql
-  Four views that answer the three business questions.
-  Sales views exclude canceled and unavailable orders. Revenue = SUM(price); freight is separate.
+  Reporting views. Sales exclude canceled and unavailable orders.
+  Revenue = SUM(price), without freight.
 */
 USE OlistDW;
 GO
 
--- 1. Monthly sales. avg_order_value = revenue per order that has items.
+-- 1. Monthly sales
 CREATE OR ALTER VIEW gold.vw_monthly_sales AS
 SELECT d.year_month,
        COUNT(DISTINCT f.order_id) AS orders,
@@ -47,8 +46,7 @@ WHERE f.order_status NOT IN ('canceled', 'unavailable')
 GROUP BY s.seller_id, s.state;
 GO
 
--- 4. Late deliveries by customer state.
---    Reads fact_orders (one row per order), so an order is never counted twice.
+-- 4. Late deliveries by customer state
 CREATE OR ALTER VIEW gold.vw_late_deliveries_by_state AS
 SELECT c.state,
        COUNT(*) AS delivered_orders,

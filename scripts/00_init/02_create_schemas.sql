@@ -1,8 +1,6 @@
 /*
-  02_create_schemas.sql
   One schema per layer, plus etl for logging and orchestration.
-  CREATE SCHEMA must be the first statement in its batch, so it is wrapped
-  in EXEC to allow the IF check in front of it.
+  EXEC is needed because CREATE SCHEMA must be alone in its batch.
 */
 USE OlistDW;
 GO

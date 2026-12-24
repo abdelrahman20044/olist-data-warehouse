@@ -1,6 +1,6 @@
 # DECISIONS.md — Olist Data Warehouse design decisions
 
-2026-12-24 · For each decision: the options, the trade-offs and what was picked.
+2026-12-24
 
 ---
 
@@ -16,8 +16,6 @@
 
 **Why:** the whole pipeline stays in one language and one tool, and the same procedure carries the load log and error handling.
 
-**Related detail:** bronze columns are all `NVARCHAR` and keep raw values, so a bad value never breaks the load. File name, load time and row count go into `etl.load_log` instead of extra columns on each row, so BULK INSERT maps 1:1 to the CSV.
-
 ---
 
 ## Q2. How do silver and gold reload on each run?
@@ -31,8 +29,6 @@
 **Picked:** full refresh.
 
 **Why:** the dataset is static and about 100k rows per table, so a full reload is quick and removes a whole class of bugs. With daily new orders, the next step would be a watermark on the purchase timestamp and MERGE on the dimensions.
-
-**Related detail:** TRUNCATE + INSERT sit in one transaction per table, so if a load fails the table keeps its previous data.
 
 ---
 
@@ -48,8 +44,6 @@
 
 **Why:** price and freight belong to an item (with a product and a seller). Delivery date, status and lateness belong to an order (one delivery per order).
 
-**Terms:** *grain* (what one row means), *degenerate dimension* (`order_id` kept in the fact with no dimension table), *conformed dimension* (one dim used by several facts).
-
 ---
 
 ## Q4. Which key does dim_customer use?
@@ -64,8 +58,6 @@
 
 **Why:** in Olist, `customer_id` is created per order; `customer_unique_id` is the real person.
 
-**Known limitation:** a customer who moved shows only their newest state, so "late deliveries by state" uses the latest state, not the state at order time. SCD type 2 would fix this (a planned improvement).
-
 ---
 
 ## Q5. Is gold made of views or real tables?
@@ -78,10 +70,6 @@
 **Picked:** tables loaded by `gold.load_gold`. The 4 business reports are views on top of these tables.
 
 **Why:** the project needs procedures, a load log and quality checks, and FKs give referential integrity for free.
-
-**How the full refresh works with FKs:** dims can't be TRUNCATEd while facts reference them. So the order is: TRUNCATE facts → DELETE dims + `DBCC CHECKIDENT RESEED` → load dims (ordered by business key) → load facts, all in one transaction.
-
-**Note on "stable keys":** surrogate keys are regenerated each run. Because dims are reloaded in business-key order from the same data, the same keys come back, and facts are always reloaded in the same run, so FKs stay consistent. If the data changed, keys could change between runs. That's acceptable for a full-refresh warehouse; loading the dimensions with MERGE would keep keys fixed (a planned improvement).
 
 ---
 
@@ -97,11 +85,9 @@
 
 **Why:** both a load log and quality checks were in the requirements, and storing them as rows makes the pipeline auditable.
 
-**How it works:** `etl.run_all` creates one `run_id`. Every table load writes a log row (Running → Success/Failed, rows, error message). `etl.run_quality_checks` writes one row per check with severity ERROR or WARN and PASS/FAIL. Checks report but don't stop the run yet.
-
 ---
 
-## Smaller decisions (from the design review)
+## Smaller decisions
 
 | Decision | Choice | Why |
 |---|---|---|
@@ -114,15 +100,3 @@
 | Late order | Delivered date > estimated date (compared as dates), delivered orders only | Estimated date has no time part; undelivered orders can't be judged |
 | Dims before facts | Always, inside `gold.load_gold` | Facts need dimension rows for their foreign keys |
 | Tools | SQL Server + T-SQL only | Scope: show warehouse fundamentals, not a list of tools |
-
----
-
-## Known limitations of v1
-
-1. Customer state is the latest one (SCD type 1).
-2. Surrogate keys can change if source data changes (full refresh).
-3. Failed quality checks are recorded but don't stop the run.
-4. Payments, reviews and geolocation are not loaded.
-5. No scheduling; the pipeline is run by hand with `EXEC etl.run_all`.
-
-Each one is a possible improvement for a later version.

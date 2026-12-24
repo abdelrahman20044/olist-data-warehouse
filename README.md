@@ -110,7 +110,7 @@ On the real data, all 20 `ERROR` checks pass. Two of the 9 `WARN` checks report 
 - 13 products belong to a category with no English translation, so they keep the Portuguese name.
 - 775 orders have no items.
 
-The scripts in `tests/` check each phase and print one PASS or FAIL row per test. The first three reload their layer. Set `@data_path` at the top of the phase 1 test if your files are in another folder, and run `etl.run_all` before the phase 4 test.
+The scripts in `tests/` check each layer and print one PASS or FAIL row per test. `test_bronze.sql`, `test_silver.sql` and `test_gold.sql` reload their layer. Set `@data_path` at the top of `test_bronze.sql` if your files are in another folder, and run `etl.run_all` before `test_reports.sql`.
 
 ## Known limitations
 

@@ -1,5 +1,4 @@
 /*
-  proc_run_all.sql
   Runs the whole pipeline: bronze -> silver -> gold -> quality checks.
 
   Run it:  EXEC etl.run_all @data_path = 'C:\olist-warehouse\data\';
@@ -13,7 +12,6 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    -- One id for the whole run: it links load_log and dq_results.
     DECLARE @run_id UNIQUEIDENTIFIER = NEWID(), @log_id INT;
 
     INSERT INTO etl.load_log (run_id, layer, table_name, start_time, status)
@@ -36,7 +34,6 @@ BEGIN
         THROW;
     END CATCH;
 
-    -- Summary: rows per table, then the number of failed checks
     SELECT layer, table_name, rows_loaded, status
     FROM etl.load_log WHERE run_id = @run_id ORDER BY log_id;
 

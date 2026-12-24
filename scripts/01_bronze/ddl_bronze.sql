@@ -1,9 +1,7 @@
 /*
-  ddl_bronze.sql
-  Six raw tables, one per CSV. Every column is NVARCHAR(255) NULL, so a bad
-  value never breaks the load; typing and cleaning are silver's job.
-  Column names and order match the CSV headers exactly (including the
-  misspelled "lenght"), because BULK INSERT maps columns by position.
+  Raw tables, one per CSV, all text. Types are handled in silver.
+  Column order must match the CSV (BULK INSERT maps by position).
+  "lenght" is misspelled in the source.
 */
 USE OlistDW;
 GO

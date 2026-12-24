@@ -1,7 +1,6 @@
 /*
-  test_phase3_gold.sql
-  Loads gold twice, then prints one PASS / FAIL row per test.
-  Silver must be loaded first (phase 2).
+  Loads gold twice and prints PASS / FAIL per test.
+  Load silver first.
 */
 USE OlistDW;
 GO
