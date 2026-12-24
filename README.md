@@ -32,6 +32,8 @@ You need SQL Server 2017 or later.
 EXEC etl.run_all @data_path = 'C:\olist-warehouse\data\';
 ```
 
+Only one run can be active at a time. If a run is cancelled, the next one marks its unfinished log rows as `Failed`.
+
 ## Results
 
 These numbers come from the four views in the `gold` schema. Revenue is the sum of item prices in Brazilian reais (R$). It leaves out freight, and orders that were canceled or unavailable.
@@ -103,19 +105,22 @@ The five states with the highest late rate:
 
 ## Data quality
 
-Every run has one `run_id`. It links the load log (rows, status and error for each table) to 29 quality checks. `ERROR` checks mean the warehouse is wrong; `WARN` checks describe the source data.
+Every run has one `run_id`. It links the load log (rows, status and error for each table) to 24 quality checks. `ERROR` checks mean the warehouse is wrong; `WARN` checks describe the source data.
 
-On the real data, all 20 `ERROR` checks pass. Two of the 9 `WARN` checks report something:
+A failed `ERROR` check ends the run as `Failed`. The silver checks run before gold loads, so bad silver data never reaches gold or the reports. `WARN` checks never stop a run.
+
+On the real data, all 15 `ERROR` checks pass. Two of the 9 `WARN` checks report something:
 
 - 13 products belong to a category with no English translation, so they keep the Portuguese name.
 - 775 orders have no items.
 
-The scripts in `tests/` check each layer and print one PASS or FAIL row per test. `test_bronze.sql`, `test_silver.sql` and `test_gold.sql` reload their layer. Set `@data_path` at the top of `test_bronze.sql` if your files are in another folder, and run `etl.run_all` before `test_reports.sql`.
+The scripts in `tests/` check each layer and print one PASS or FAIL row per test. `test_bronze.sql`, `test_silver.sql` and `test_gold.sql` reload their layer. Set `@data_path` at the top of `test_bronze.sql` if your files are in another folder, and run `etl.run_all` before `test_reports.sql`. `test_v1_1_checks.sql` plants one bad row for each newer check, confirms the check catches it, and rolls back.
 
 ## Known limitations
 
 - A customer has only their latest address, so "late deliveries by state" uses the latest state (SCD type 1).
 - Every run reloads everything, so surrogate keys could change if the source data changed.
-- Failed quality checks are recorded but do not stop the run.
+- The gold checks run after gold has committed. If one fails, the run ends as `Failed`, but gold already holds the new data.
+- A bad value in a required silver column stops the run. There is no reject table.
 - Payments, reviews and geolocation are not loaded.
 - There is no schedule; the pipeline is run by hand.
