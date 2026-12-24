@@ -85,13 +85,30 @@
 
 **Why:** both a load log and quality checks were in the requirements, and storing them as rows makes the pipeline auditable.
 
+**Changed in v1.1:** option 3 is now built. A failed `ERROR` check ends the run as `Failed`, and a failed silver check stops it before gold loads. `WARN` checks never stop a run.
+
+**Known limitation:** the gold checks run after gold has committed. If one fails, the run is `Failed` but gold already holds the new data.
+
+---
+
+## Q7. What happens to a bad value in a required silver column?
+
+| Option | Pros | Cons |
+|---|---|---|
+| **1. The table fails and the run stops** ✅ | Safe and simple; bad data never reaches silver or gold | One bad row blocks the whole load |
+| 2. Move bad rows to a reject table and load the rest | The load continues and bad rows can be reviewed | More tables and code; totals can be short without anyone noticing |
+
+**Picked:** option 1. A bad value in a `NOT NULL` column fails that whole table and stops the run. There is no reject table.
+
+**Why:** it is safe and simple. A reject table is a later improvement.
+
 ---
 
 ## Smaller decisions
 
 | Decision | Choice | Why |
 |---|---|---|
-| Type conversion in silver | `TRY_CONVERT` / `TRY_CAST`, never `CAST` | An invalid value becomes NULL and is counted by a check, instead of failing the whole load |
+| Type conversion in silver | `TRY_CONVERT` / `TRY_CAST`, never `CAST` | An invalid value becomes NULL instead of failing the whole load (required columns: see Q7) |
 | Deduplication | `ROW_NUMBER()` by business key, keep row 1 with a stated tie-break | A blind `DISTINCT` hides real duplicates and doesn't guarantee one row per key |
 | Category names | English from the translation file; fallback to Portuguese; `'unknown'` when empty | Some categories have no translation; reports should never show NULL |
 | Zip prefixes | Stored as `CHAR(5)` padded with leading zeros | They are codes, not numbers |
